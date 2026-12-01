@@ -1773,6 +1773,21 @@ func contains(a []string, x string) bool {
 	return false
 }
 
+func TestSharedPoPClaimsWarning(t *testing.T) {
+	for _, users := range [][]string{nil, {"aks1"}} {
+		if msg := sharedPoPClaimsWarning(users); msg != "" {
+			t.Errorf("users %v: expected no warning, got %q", users, msg)
+		}
+	}
+
+	msg := sharedPoPClaimsWarning([]string{"aks2", "aks1"})
+	for _, want := range []string{"2 users (aks1, aks2)", argPoPTokenClaims, "--" + flagContext} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("expected warning to contain %q, got %q", want, msg)
+		}
+	}
+}
+
 func TestConvertOutFile(t *testing.T) {
 	const (
 		serverID = "serverID"

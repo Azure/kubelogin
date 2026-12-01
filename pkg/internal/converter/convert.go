@@ -3,6 +3,7 @@ package converter
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -242,6 +243,9 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 		}
 		targetAuthInfo = config.Contexts[o.context].AuthInfo
 	}
+
+	// users that were given the --pop-claims value from the command line
+	var popClaimsUsers []string
 
 	for name, authInfo := range config.AuthInfos {
 
@@ -495,6 +499,14 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 
 		authInfo.Exec = exec
 		authInfo.AuthProvider = nil
+
+		if o.isSet(flagPoPTokenClaims) && slices.Contains(exec.Args, argPoPTokenClaims) {
+			popClaimsUsers = append(popClaimsUsers, name)
+		}
+	}
+
+	if msg := sharedPoPClaimsWarning(popClaimsUsers); msg != "" {
+		klog.Warning(msg)
 	}
 
 	if o.outFile != "" {
@@ -514,6 +526,18 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 
 	err = clientcmd.ModifyConfig(pathOptions, config, true)
 	return err
+}
+
+// sharedPoPClaimsWarning returns a warning when the same --pop-claims value was written to more than one user.
+// The u-claim is the ARM ID of a single cluster, so the same claims are rarely correct for users of different clusters.
+// It returns an empty string when there is nothing to warn about.
+func sharedPoPClaimsWarning(users []string) string {
+	if len(users) < 2 {
+		return ""
+	}
+	users = slices.Sorted(slices.Values(users))
+	return fmt.Sprintf("the same %s value was written to %d users (%s); the u-claim identifies a single cluster, use --%s to convert one context at a time",
+		argPoPTokenClaims, len(users), strings.Join(users, ", "), flagContext)
 }
 
 // rejectSourceOutFile returns an error if outFile is the same file as any of the source kubeconfigs,
