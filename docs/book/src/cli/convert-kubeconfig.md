@@ -4,6 +4,12 @@ This subcommand converts kubeconfig to [Exec plugin](../concepts/exec-plugin.md)
 
 Note that when `--context` is specified, only the matching kubeconfig context will be converted. Otherwise, every kubeconfig context that uses azure auth or Exec plugin will be converted.
 
+This matters for `--pop-claims`: the `u` claim is the ARM ID of one cluster, so when the kubeconfig holds more than one cluster, convert them one at a time with `--context`. `convert-kubeconfig` logs a warning when the same `--pop-claims` value is written to more than one user.
+
+```sh
+kubelogin convert-kubeconfig -l interactive --context cluster1 --pop-enabled --pop-claims "u=/subscriptions/SUBSCRIPTION_ID/resourcegroups/RESOURCE_GROUP/providers/Microsoft.ContainerService/managedClusters/cluster1"
+```
+
 By default, the kubeconfig is converted in place. Use `--outfile` to write the converted kubeconfig to a new file and leave the source kubeconfig untouched. When `KUBECONFIG` lists several files, the outfile gets the merged and converted result.
 
 ```sh
