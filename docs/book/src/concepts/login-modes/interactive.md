@@ -43,7 +43,7 @@ kubectl get nodes
 ```sh
 export KUBECONFIG=/path/to/kubeconfig
 
-kubelogin convert-kubeconfig -l interactive --pop-enabled --pop-claims "u=/ARM/ID/OF/CLUSTER"
+kubelogin convert-kubeconfig -l interactive --context <context-name> --pop-enabled --pop-claims "u=/ARM/ID/OF/CLUSTER"
 
 kubectl get nodes
 ```

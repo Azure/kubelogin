@@ -83,7 +83,7 @@ kubectl get nodes
 ```sh
 export KUBECONFIG=/path/to/kubeconfig
 
-kubelogin convert-kubeconfig -l spn --pop-enabled --pop-claims "u=/ARM/ID/OF/CLUSTER"
+kubelogin convert-kubeconfig -l spn --context <context-name> --pop-enabled --pop-claims "u=/ARM/ID/OF/CLUSTER"
 
 export AAD_SERVICE_PRINCIPAL_CLIENT_ID=<spn client id>
 export AAD_SERVICE_PRINCIPAL_CLIENT_SECRET=<spn secret>
