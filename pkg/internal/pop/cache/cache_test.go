@@ -402,3 +402,32 @@ func TestStorageNonExistentFile(t *testing.T) {
 	err = accessor.Delete(ctx)
 	require.NoError(t, err)
 }
+
+func TestTestStorage_DoesNotUsePredictableSharedPath(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+
+	// Simulate another user squatting on the legacy predictable path
+	legacyPath := filepath.Join(tempRoot, "kubelogin-pop-cache-storage-test")
+	require.NoError(t, os.Mkdir(legacyPath, 0700))
+	sentinel := filepath.Join(legacyPath, "sentinel")
+	require.NoError(t, os.WriteFile(sentinel, []byte("untouched"), 0600))
+
+	origErr := storageError
+	t.Cleanup(func() { storageError = origErr })
+	storageError = nil
+
+	testStorage()
+	require.NoError(t, storageError)
+
+	content, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	require.Equal(t, []byte("untouched"), content)
+
+	entries, err := os.ReadDir(tempRoot)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "storage test should clean up its private temp directory")
+	require.Equal(t, filepath.Base(legacyPath), entries[0].Name())
+}
