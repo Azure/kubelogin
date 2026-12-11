@@ -14,6 +14,7 @@ import (
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/klog/v2"
 )
 
 func TestConvert(t *testing.T) {
@@ -52,6 +53,7 @@ func TestConvert(t *testing.T) {
 		expectedInstallHint string
 		expectedError       string
 		expectedEnv         []clientcmdapi.ExecEnvVar
+		expectPoPWarning    bool
 	}{
 		{
 			name: "non azure kubeconfig",
@@ -1475,7 +1477,8 @@ func TestConvert(t *testing.T) {
 				argIsPoPTokenEnabled,
 				argPoPTokenClaims, "u=testhost, 1=2",
 			},
-			command: execName,
+			command:          execName,
+			expectPoPWarning: true,
 		},
 		{
 			name: "with exec format kubeconfig, convert from devicecode to spn with pop-enabled and pop-claims as flags",
@@ -1501,6 +1504,57 @@ func TestConvert(t *testing.T) {
 				argLoginMethod, token.ServicePrincipalLogin,
 				argIsPoPTokenEnabled,
 				argPoPTokenClaims, "u=testhost, 1=2",
+			},
+			command:          execName,
+			expectPoPWarning: true,
+		},
+		{
+			name: "convert one context to ropc with pop-enabled and pop-claims as flags, expect no shared claims warning",
+			authProviderConfig: map[string]string{
+				cfgEnvironment: envName,
+				cfgApiserverID: serverID,
+				cfgClientID:    clientID,
+				cfgTenantID:    tenantID,
+				cfgConfigMode:  "1",
+			},
+			overrideFlags: map[string]string{
+				flagContext:           clusterName1,
+				flagLoginMethod:       token.ROPCLogin,
+				flagIsPoPTokenEnabled: "true",
+				flagPoPTokenClaims:    "u=testhost, 1=2",
+			},
+			expectedArgs: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment, envName,
+				argLoginMethod, token.ROPCLogin,
+				argIsPoPTokenEnabled,
+				argPoPTokenClaims, "u=testhost, 1=2",
+			},
+		},
+		{
+			name: "with exec format kubeconfig, convert to devicecode with pop-enabled and pop-claims as flags, expect pop flags to be ignored and no warning",
+			execArgItems: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment, envName,
+				argLoginMethod, token.DeviceCodeLogin,
+			},
+			overrideFlags: map[string]string{
+				flagIsPoPTokenEnabled: "true",
+				flagPoPTokenClaims:    "u=testhost, 1=2",
+			},
+			expectedArgs: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment, envName,
+				argLoginMethod, token.DeviceCodeLogin,
 			},
 			command: execName,
 		},
@@ -1599,7 +1653,17 @@ func TestConvert(t *testing.T) {
 					ExplicitPath: kubeconfigFile,
 				},
 			}
+			// klog writes a warning to both its WARNING and INFO outputs, so check with strings.Contains.
+			logState := klog.CaptureState()
+			var logs bytes.Buffer
+			klog.LogToStderr(false)
+			klog.SetOutput(&logs)
 			err = Convert(o, &pathOptions)
+			klog.Flush()
+			logState.Restore()
+			if gotWarning := strings.Contains(logs.String(), "value was written for"); gotWarning != data.expectPoPWarning {
+				t.Errorf("expected shared --pop-claims warning: %t, got: %t (logs: %q)", data.expectPoPWarning, gotWarning, logs.String())
+			}
 			if data.expectedError == "" && err != nil {
 				t.Fatalf("Unexpected error from Convert: %v", err)
 			} else if data.expectedError != "" {
@@ -1771,6 +1835,54 @@ func contains(a []string, x string) bool {
 		}
 	}
 	return false
+}
+
+func TestSharedPoPClaimsWarning(t *testing.T) {
+	config := func(contexts map[string][2]string) clientcmdapi.Config {
+		c := clientcmdapi.NewConfig()
+		for name, ctx := range contexts {
+			c.Contexts[name] = &clientcmdapi.Context{AuthInfo: ctx[0], Cluster: ctx[1]}
+		}
+		return *c
+	}
+	tests := []struct {
+		name     string
+		contexts map[string][2]string // context name -> {user, cluster}
+		users    []string
+		want     []string // substrings; nil means no warning
+	}{
+		{name: "no users", contexts: map[string][2]string{"c1": {"u1", "aks1"}}},
+		{name: "one user on one cluster", contexts: map[string][2]string{"c1": {"u1", "aks1"}}, users: []string{"u1"}},
+		{name: "two users of the same cluster", contexts: map[string][2]string{"c1": {"u1", "aks1"}, "c2": {"u2", "aks1"}}, users: []string{"u1", "u2"}},
+		{
+			name:     "two users on two clusters",
+			contexts: map[string][2]string{"c1": {"u1", "aks1"}, "c2": {"u2", "aks2"}},
+			users:    []string{"u2", "u1"},
+			want:     []string{"2 clusters (aks1, aks2)", argPoPTokenClaims, "--" + flagContext},
+		},
+		{
+			name:     "one user used by contexts on two clusters",
+			contexts: map[string][2]string{"c1": {"u1", "aks1"}, "c2": {"u1", "aks2"}},
+			users:    []string{"u1"},
+			want:     []string{"2 clusters (aks1, aks2)"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := sharedPoPClaimsWarning(config(tc.contexts), tc.users)
+			if tc.want == nil {
+				if msg != "" {
+					t.Fatalf("expected no warning, got %q", msg)
+				}
+				return
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(msg, w) {
+					t.Errorf("expected warning to contain %q, got %q", w, msg)
+				}
+			}
+		})
+	}
 }
 
 func TestConvertOutFile(t *testing.T) {
@@ -2036,6 +2148,73 @@ func TestConvertOutFile(t *testing.T) {
 			}
 			if len(got.AuthInfos) != total || len(got.Contexts) != total || len(got.Clusters) != total {
 				t.Fatalf("expected %d users, contexts and clusters in outfile, got %d, %d, %d", total, len(got.AuthInfos), len(got.Contexts), len(got.Clusters))
+			}
+		})
+	}
+}
+
+func TestConvertPoPWarningOnlyAfterSuccessfulWrite(t *testing.T) {
+	authProviderConfig := map[string]string{
+		cfgApiserverID: "serverID",
+		cfgClientID:    "clientID",
+		cfgTenantID:    "tenantID",
+		cfgConfigMode:  "1",
+	}
+	tests := []struct {
+		name          string
+		sameAsSource  bool
+		expectedError string
+		expectWarning bool
+	}{
+		{name: "write fails because the outfile is the source, so no warning", sameAsSource: true, expectedError: "is the same file as source kubeconfig"},
+		{name: "write succeeds, so the shared claims warning is logged", expectWarning: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			source := filepath.Join(tmpDir, "config")
+			config := createValidTestConfigs("aks1", "aks2", "", azureAuthProvider, authProviderConfig, nil, "")
+			if err := clientcmd.WriteToFile(*config, source); err != nil {
+				t.Fatalf("unable to write source kubeconfig: %s", err)
+			}
+			t.Setenv(clientcmd.RecommendedConfigPathEnvVar, source)
+
+			o := New()
+			fs := &pflag.FlagSet{}
+			o.Flags = fs
+			o.AddFlags(fs)
+			outFile := filepath.Join(tmpDir, "converted.yaml")
+			if tc.sameAsSource {
+				outFile = source
+			}
+			for k, v := range map[string]string{
+				"kubeconfig":          source,
+				flagLoginMethod:       token.ROPCLogin,
+				flagIsPoPTokenEnabled: "true",
+				flagPoPTokenClaims:    "u=testhost",
+				flagOutFile:           outFile,
+			} {
+				if err := o.setFlag(k, v); err != nil {
+					t.Fatalf("unable to set flag %s: %s", k, err)
+				}
+			}
+
+			logState := klog.CaptureState()
+			var logs bytes.Buffer
+			klog.LogToStderr(false)
+			klog.SetOutput(&logs)
+			err := Convert(o, &clientcmd.PathOptions{ExplicitFileFlag: "kubeconfig", LoadingRules: &clientcmd.ClientConfigLoadingRules{ExplicitPath: source}})
+			klog.Flush()
+			logState.Restore()
+
+			if tc.expectedError == "" && err != nil {
+				t.Fatalf("unexpected error from Convert: %v", err)
+			}
+			if tc.expectedError != "" && (err == nil || !strings.Contains(err.Error(), tc.expectedError)) {
+				t.Fatalf("expected error containing %q, got %v", tc.expectedError, err)
+			}
+			if got := strings.Contains(logs.String(), "value was written for"); got != tc.expectWarning {
+				t.Errorf("expected warning: %t, got: %t (logs: %q)", tc.expectWarning, got, logs.String())
 			}
 		})
 	}

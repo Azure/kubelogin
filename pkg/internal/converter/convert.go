@@ -3,6 +3,7 @@ package converter
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -242,6 +243,9 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 		}
 		targetAuthInfo = config.Contexts[o.context].AuthInfo
 	}
+
+	// users that were given the --pop-claims value from the command line
+	var popClaimsUsers []string
 
 	for name, authInfo := range config.AuthInfos {
 
@@ -495,6 +499,10 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 
 		authInfo.Exec = exec
 		authInfo.AuthProvider = nil
+
+		if o.isSet(flagPoPTokenClaims) && slices.Contains(exec.Args, argPoPTokenClaims) {
+			popClaimsUsers = append(popClaimsUsers, name)
+		}
 	}
 
 	if o.outFile != "" {
@@ -509,11 +517,39 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 		if err := clientcmd.WriteToFile(config, o.outFile); err != nil {
 			return fmt.Errorf("unable to write kubeconfig to %s: %w", o.outFile, err)
 		}
-		return nil
+	} else if err := clientcmd.ModifyConfig(pathOptions, config, true); err != nil {
+		return err
 	}
 
-	err = clientcmd.ModifyConfig(pathOptions, config, true)
-	return err
+	// Warn only after the kubeconfig was written, since the message says the value was written.
+	if msg := sharedPoPClaimsWarning(config, popClaimsUsers); msg != "" {
+		klog.Warning(msg)
+	}
+	return nil
+}
+
+// sharedPoPClaimsWarning returns a warning when the same --pop-claims value was written to users of more than one
+// cluster. The u-claim is the ARM ID of a single cluster, so the same claims are only correct for one of them.
+// It returns an empty string when there is nothing to warn about.
+func sharedPoPClaimsWarning(config api.Config, users []string) string {
+	clusters := popClaimsClusters(config, users)
+	if len(clusters) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("the same %s value was written for %d clusters (%s), but the u-claim identifies a single cluster; re-run with --%s <name> and each cluster's own u-claim",
+		argPoPTokenClaims, len(clusters), strings.Join(clusters, ", "), flagContext)
+}
+
+// popClaimsClusters returns the sorted clusters of the contexts that use one of the given users.
+func popClaimsClusters(config api.Config, users []string) []string {
+	var clusters []string
+	for _, ctx := range config.Contexts {
+		if ctx != nil && slices.Contains(users, ctx.AuthInfo) && !slices.Contains(clusters, ctx.Cluster) {
+			clusters = append(clusters, ctx.Cluster)
+		}
+	}
+	slices.Sort(clusters)
+	return clusters
 }
 
 // rejectSourceOutFile returns an error if outFile is the same file as any of the source kubeconfigs,
