@@ -175,7 +175,7 @@ kubectl get nodes
 <h3 id="proof-of-possession-pop-token-with-interactive-flow"><a class="header" href="#proof-of-possession-pop-token-with-interactive-flow">Proof-of-possession (PoP) token with interactive flow</a></h3>
 <pre><code class="language-sh">export KUBECONFIG=/path/to/kubeconfig
 
-kubelogin convert-kubeconfig -l interactive --pop-enabled --pop-claims &quot;u=/ARM/ID/OF/CLUSTER&quot;
+kubelogin convert-kubeconfig -l interactive --context &lt;context-name&gt; --pop-enabled --pop-claims &quot;u=/ARM/ID/OF/CLUSTER&quot;
 
 kubectl get nodes
 </code></pre>

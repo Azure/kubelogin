@@ -209,7 +209,7 @@ kubectl get nodes
 <h3 id="proof-of-possession-pop-token-with-client-secret-from-environment-variables"><a class="header" href="#proof-of-possession-pop-token-with-client-secret-from-environment-variables">Proof-of-possession (PoP) token with client secret from environment variables</a></h3>
 <pre><code class="language-sh">export KUBECONFIG=/path/to/kubeconfig
 
-kubelogin convert-kubeconfig -l spn --pop-enabled --pop-claims &quot;u=/ARM/ID/OF/CLUSTER&quot;
+kubelogin convert-kubeconfig -l spn --context &lt;context-name&gt; --pop-enabled --pop-claims &quot;u=/ARM/ID/OF/CLUSTER&quot;
 
 export AAD_SERVICE_PRINCIPAL_CLIENT_ID=&lt;spn client id&gt;
 export AAD_SERVICE_PRINCIPAL_CLIENT_SECRET=&lt;spn secret&gt;
