@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AzureAD/microsoft-authentication-extensions-for-go/cache/accessor"
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/cache"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -430,4 +431,69 @@ func TestTestStorage_DoesNotUsePredictableSharedPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "storage test should clean up its private temp directory")
 	require.Equal(t, filepath.Base(legacyPath), entries[0].Name())
+}
+
+// fakeAccessor is an in-memory accessor.Accessor with injectable failures
+type fakeAccessor struct {
+	data        []byte
+	writeErr    error
+	readErr     error
+	corruptRead bool
+	deleteCalls int
+}
+
+func (f *fakeAccessor) Write(_ context.Context, data []byte) error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.data = data
+	return nil
+}
+
+func (f *fakeAccessor) Read(context.Context) ([]byte, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	if f.corruptRead {
+		return []byte("corrupt"), nil
+	}
+	return f.data, nil
+}
+
+func (f *fakeAccessor) Delete(context.Context) error {
+	f.deleteCalls++
+	f.data = nil
+	return nil
+}
+
+func TestTestStorage_CleansUpOnFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		acc     *fakeAccessor
+		wantErr bool
+	}{
+		{name: "success", acc: &fakeAccessor{}},
+		{name: "write fails", acc: &fakeAccessor{writeErr: fmt.Errorf("write failed")}, wantErr: true},
+		{name: "read fails", acc: &fakeAccessor{readErr: fmt.Errorf("read failed")}, wantErr: true},
+		{name: "content mismatch", acc: &fakeAccessor{corruptRead: true}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origStorage, origErr := storage, storageError
+			t.Cleanup(func() { storage, storageError = origStorage, origErr })
+			storage = func(string) (accessor.Accessor, error) { return tt.acc, nil }
+			storageError = nil
+
+			testStorage()
+
+			if tt.wantErr {
+				require.Error(t, storageError)
+			} else {
+				require.NoError(t, storageError)
+			}
+			require.Equal(t, 1, tt.acc.deleteCalls, "stored test data should be deleted exactly once")
+			require.Nil(t, tt.acc.data)
+		})
+	}
 }

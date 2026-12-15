@@ -22,12 +22,13 @@ var (
 	once = &sync.Once{}
 	// storageError caches the result of the storage capability test
 	storageError error
+	// storage creates the platform-specific accessor; a variable so tests can inject failures
+	storage = newStorage
 	// testStorage performs a round-trip test of storage functionality
 	// This follows the Azure SDK pattern - https://github.com/Azure/azure-sdk-for-go/blob/main/sdk/azidentity/cache/cache.go
 	testStorage = func() {
 		const errFmt = "persistent PoP cache storage isn't available due to error %q"
 
-		// Use random content to prevent conflicts with concurrent processes
 		randomBytes := make([]byte, 8)
 		_, err := rand.Read(randomBytes)
 		if err != nil {
@@ -36,9 +37,8 @@ var (
 		}
 		testContent := append([]byte("storage-test-"), randomBytes...)
 
-		// Use a private, per-invocation directory and a random file name so the test path is
-		// neither predictable nor shared with other users or concurrent processes. The random
-		// file name also yields a unique keyring description (Linux) and Keychain account (macOS).
+		// Random dir + file name keep the probe's storage entry unique per run, so another user
+		// can't pre-create it and concurrent kubelogin runs don't collide.
 		testDir, err := os.MkdirTemp("", "kubelogin-pop-cache-storage-test-")
 		if err != nil {
 			storageError = fmt.Errorf(errFmt, err)
