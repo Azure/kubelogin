@@ -497,3 +497,43 @@ func TestTestStorage_CleansUpOnFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestTestStorage_StorageCreationFails(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+
+	origStorage, origErr := storage, storageError
+	t.Cleanup(func() { storage, storageError = origStorage, origErr })
+	storage = func(string) (accessor.Accessor, error) { return nil, fmt.Errorf("storage unavailable") }
+	storageError = nil
+
+	require.NotPanics(t, testStorage)
+	require.ErrorContains(t, storageError, "storage unavailable")
+
+	entries, err := os.ReadDir(tempRoot)
+	require.NoError(t, err)
+	require.Empty(t, entries, "storage test should remove its temp directory")
+}
+
+func TestTestStorage_UniqueFileNamePerRun(t *testing.T) {
+	origStorage, origErr := storage, storageError
+	t.Cleanup(func() { storage, storageError = origStorage, origErr })
+
+	var paths []string
+	storage = func(p string) (accessor.Accessor, error) {
+		paths = append(paths, p)
+		return &fakeAccessor{}, nil
+	}
+
+	for i := 0; i < 2; i++ {
+		storageError = nil
+		testStorage()
+		require.NoError(t, storageError)
+	}
+
+	require.Len(t, paths, 2)
+	// Compare base names: the Linux keyring and macOS Keychain key only on the file name
+	require.NotEqual(t, filepath.Base(paths[0]), filepath.Base(paths[1]))
+}
