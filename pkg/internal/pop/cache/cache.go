@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,12 +22,13 @@ var (
 	once = &sync.Once{}
 	// storageError caches the result of the storage capability test
 	storageError error
+	// storage creates the platform-specific accessor; a variable so tests can inject failures
+	storage = newStorage
 	// testStorage performs a round-trip test of storage functionality
 	// This follows the Azure SDK pattern - https://github.com/Azure/azure-sdk-for-go/blob/main/sdk/azidentity/cache/cache.go
 	testStorage = func() {
 		const errFmt = "persistent PoP cache storage isn't available due to error %q"
 
-		// Use random content to prevent conflicts with concurrent processes
 		randomBytes := make([]byte, 8)
 		_, err := rand.Read(randomBytes)
 		if err != nil {
@@ -35,8 +37,16 @@ var (
 		}
 		testContent := append([]byte("storage-test-"), randomBytes...)
 
-		// Use a dedicated test path that won't interfere with actual cache
-		testPath := filepath.Join(os.TempDir(), "kubelogin-pop-cache-storage-test")
+		// Random dir + file name keep the probe's storage entry unique per run, so another user
+		// can't pre-create it and concurrent kubelogin runs don't collide.
+		testDir, err := os.MkdirTemp("", "kubelogin-pop-cache-storage-test-")
+		if err != nil {
+			storageError = fmt.Errorf(errFmt, err)
+			return
+		}
+		defer os.RemoveAll(testDir)
+
+		testPath := filepath.Join(testDir, "kubelogin-pop-cache-storage-test-"+hex.EncodeToString(randomBytes))
 		acc, err := storage(testPath)
 		if err != nil {
 			storageError = fmt.Errorf(errFmt, err)
@@ -45,6 +55,14 @@ var (
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+
+		deleted := false
+		defer func() {
+			if !deleted {
+				// Best-effort cleanup of any stored test data on failure paths
+				_ = acc.Delete(ctx)
+			}
+		}()
 
 		// Test Write
 		if err = acc.Write(ctx, testContent); err != nil {
@@ -67,6 +85,7 @@ var (
 
 		// Test Deletion
 		err = acc.Delete(ctx)
+		deleted = true
 		if err != nil {
 			storageError = fmt.Errorf(errFmt, err)
 			return

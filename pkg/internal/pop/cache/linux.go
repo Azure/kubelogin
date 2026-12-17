@@ -40,8 +40,8 @@ type keyring struct {
 	keyID, ringID     int
 }
 
-// storage creates a platform-specific accessor for Linux
-func storage(cachePath string) (accessor.Accessor, error) {
+// newStorage creates a platform-specific accessor for Linux
+func newStorage(cachePath string) (accessor.Accessor, error) {
 	return newKeyring(cachePath)
 }
 

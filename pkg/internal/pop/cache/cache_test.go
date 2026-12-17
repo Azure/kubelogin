@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AzureAD/microsoft-authentication-extensions-for-go/cache/accessor"
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/cache"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -401,4 +402,138 @@ func TestStorageNonExistentFile(t *testing.T) {
 	// Deleting non-existent file should not error
 	err = accessor.Delete(ctx)
 	require.NoError(t, err)
+}
+
+func TestTestStorage_DoesNotUsePredictableSharedPath(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+
+	// Simulate another user squatting on the legacy predictable path
+	legacyPath := filepath.Join(tempRoot, "kubelogin-pop-cache-storage-test")
+	require.NoError(t, os.Mkdir(legacyPath, 0700))
+	sentinel := filepath.Join(legacyPath, "sentinel")
+	require.NoError(t, os.WriteFile(sentinel, []byte("untouched"), 0600))
+
+	origErr := storageError
+	t.Cleanup(func() { storageError = origErr })
+	storageError = nil
+
+	testStorage()
+	require.NoError(t, storageError)
+
+	content, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	require.Equal(t, []byte("untouched"), content)
+
+	entries, err := os.ReadDir(tempRoot)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "storage test should clean up its private temp directory")
+	require.Equal(t, filepath.Base(legacyPath), entries[0].Name())
+}
+
+// fakeAccessor is an in-memory accessor.Accessor with injectable failures
+type fakeAccessor struct {
+	data        []byte
+	writeErr    error
+	readErr     error
+	corruptRead bool
+	deleteCalls int
+}
+
+func (f *fakeAccessor) Write(_ context.Context, data []byte) error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.data = data
+	return nil
+}
+
+func (f *fakeAccessor) Read(context.Context) ([]byte, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	if f.corruptRead {
+		return []byte("corrupt"), nil
+	}
+	return f.data, nil
+}
+
+func (f *fakeAccessor) Delete(context.Context) error {
+	f.deleteCalls++
+	f.data = nil
+	return nil
+}
+
+func TestTestStorage_CleansUpOnFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		acc     *fakeAccessor
+		wantErr bool
+	}{
+		{name: "success", acc: &fakeAccessor{}},
+		{name: "write fails", acc: &fakeAccessor{writeErr: fmt.Errorf("write failed")}, wantErr: true},
+		{name: "read fails", acc: &fakeAccessor{readErr: fmt.Errorf("read failed")}, wantErr: true},
+		{name: "content mismatch", acc: &fakeAccessor{corruptRead: true}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origStorage, origErr := storage, storageError
+			t.Cleanup(func() { storage, storageError = origStorage, origErr })
+			storage = func(string) (accessor.Accessor, error) { return tt.acc, nil }
+			storageError = nil
+
+			testStorage()
+
+			if tt.wantErr {
+				require.Error(t, storageError)
+			} else {
+				require.NoError(t, storageError)
+			}
+			require.Equal(t, 1, tt.acc.deleteCalls, "stored test data should be deleted exactly once")
+			require.Nil(t, tt.acc.data)
+		})
+	}
+}
+
+func TestTestStorage_StorageCreationFails(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+
+	origStorage, origErr := storage, storageError
+	t.Cleanup(func() { storage, storageError = origStorage, origErr })
+	storage = func(string) (accessor.Accessor, error) { return nil, fmt.Errorf("storage unavailable") }
+	storageError = nil
+
+	require.NotPanics(t, testStorage)
+	require.ErrorContains(t, storageError, "storage unavailable")
+
+	entries, err := os.ReadDir(tempRoot)
+	require.NoError(t, err)
+	require.Empty(t, entries, "storage test should remove its temp directory")
+}
+
+func TestTestStorage_UniqueFileNamePerRun(t *testing.T) {
+	origStorage, origErr := storage, storageError
+	t.Cleanup(func() { storage, storageError = origStorage, origErr })
+
+	var paths []string
+	storage = func(p string) (accessor.Accessor, error) {
+		paths = append(paths, p)
+		return &fakeAccessor{}, nil
+	}
+
+	for i := 0; i < 2; i++ {
+		storageError = nil
+		testStorage()
+		require.NoError(t, storageError)
+	}
+
+	require.Len(t, paths, 2)
+	// Compare base names: the Linux keyring and macOS Keychain key only on the file name
+	require.NotEqual(t, filepath.Base(paths[0]), filepath.Base(paths[1]))
 }
