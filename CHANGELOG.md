@@ -1,5 +1,43 @@
 # Change Log
 
+## [0.2.23]
+
+### What's Changed
+
+* Warn when convert-kubeconfig writes one --pop-claims value to several users by @alopsing in https://github.com/Azure/kubelogin/pull/839
+* build(deps): update golang.org/x/net to v0.62.0 by @dishadchopra in https://github.com/Azure/kubelogin/pull/831
+
+### Bug Fixes
+
+* fix: use private temp dir for PoP cache storage test by @bingosummer in https://github.com/Azure/kubelogin/pull/841
+
+### Maintenance
+
+* chore(deps): bump softprops/action-gh-release from 3.0.3 to 3.0.5 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/840
+* chore(deps): bump actions/dependency-review-action from 5.0.0 to 5.0.1 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/838
+* chore(deps): bump actions/setup-go from 7.0.0 to 7.1.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/837
+* chore(deps): bump peter-evans/create-pull-request from 8.1.2 to 8.1.3 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/836
+* chore(deps): bump peter-evans/create-pull-request from 8.1.1 to 8.1.2 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/835
+* chore(deps): bump docker/login-action from 4.7.0 to 4.8.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/834
+* chore(deps): bump github.com/google/go-cmp from 0.6.0 to 0.7.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/832
+* chore(deps): bump github.com/spf13/cobra from 1.8.1 to 1.10.2 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/827
+* Bump docker/login-action from 4.6.0 to 4.7.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/826
+* Bump actions/upload-artifact from 7.0.1 to 7.0.2 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/822
+* Bump actions/download-artifact from 8.0.1 to 8.0.2 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/821
+* Bump go.uber.org/mock from 0.5.0 to 0.6.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/810
+* Bump actions/setup-go from 6.5.0 to 7.0.0 by @dependabot[bot] in https://github.com/Azure/kubelogin/pull/796
+
+### Doc Update
+
+* docs: update changelog for v0.2.22 by @weinong in https://github.com/Azure/kubelogin/pull/825
+
+### New Contributors
+
+* @alopsing made their first contribution in https://github.com/Azure/kubelogin/pull/839
+* @dishadchopra made their first contribution in https://github.com/Azure/kubelogin/pull/831
+
+**Full Changelog**: https://github.com/Azure/kubelogin/compare/v0.2.22...v0.2.23
+
 ## [0.2.22]
 
 ### What's Changed
