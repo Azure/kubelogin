@@ -2219,3 +2219,37 @@ func TestConvertPoPWarningOnlyAfterSuccessfulWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertWritesEmptyEnvAsList(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	config := clientcmdapi.NewConfig()
+	config.AuthInfos["aks"] = &clientcmdapi.AuthInfo{
+		Exec: &clientcmdapi.ExecConfig{
+			APIVersion: execAPIVersion,
+			Command:    execName,
+			Args:       []string{getTokenCommand, argServerID, "serverID"},
+		},
+	}
+	if err := clientcmd.WriteToFile(*config, kubeconfig); err != nil {
+		t.Fatal(err)
+	}
+
+	o := Options{
+		Flags:        &pflag.FlagSet{},
+		TokenOptions: token.Options{LoginMethod: token.AzureCLILogin},
+		configFlags:  &genericclioptions.ConfigFlags{KubeConfig: &kubeconfig},
+	}
+	pathOptions := clientcmd.NewDefaultPathOptions()
+	pathOptions.LoadingRules.ExplicitPath = kubeconfig
+	if err := Convert(o, pathOptions); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(kubeconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "env: []") {
+		t.Fatalf("expected an empty env list, got:\n%s", got)
+	}
+}
