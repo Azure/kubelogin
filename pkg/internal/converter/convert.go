@@ -44,6 +44,9 @@ const (
 	argRedirectURL                       = "--redirect-url"
 	argLoginHint                         = "--login-hint"
 	argAzurePipelinesServiceConnectionID = "--azure-pipelines-service-connection-id"
+	argDisableInstanceDiscovery          = "--disable-instance-discovery"
+	argTimeout                           = "--timeout"
+	argUseAzureRMEnvVars                 = "--use-azurerm-env-vars"
 
 	flagAzureConfigDir                    = "azure-config-dir"
 	flagClientID                          = "client-id"
@@ -71,6 +74,9 @@ const (
 	flagRedirectURL                       = "redirect-url"
 	flagLoginHint                         = "login-hint"
 	flagAzurePipelinesServiceConnectionID = "azure-pipelines-service-connection-id"
+	flagDisableInstanceDiscovery          = "disable-instance-discovery"
+	flagTimeout                           = "timeout"
+	flagUseAzureRMEnvVars                 = "use-azurerm-env-vars"
 
 	execName        = "kubelogin"
 	getTokenCommand = "get-token"
@@ -495,6 +501,17 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 			if o.isSet(flagAzurePipelinesServiceConnectionID) {
 				exec.Args = append(exec.Args, argAzurePipelinesServiceConnectionID, o.TokenOptions.AzurePipelinesServiceConnectionID)
 			}
+		}
+
+		// the following options are applicable to get-token regardless of the login method
+		if o.isSet(flagDisableInstanceDiscovery) && o.TokenOptions.DisableInstanceDiscovery {
+			exec.Args = append(exec.Args, argDisableInstanceDiscovery)
+		}
+		if o.isSet(flagTimeout) {
+			exec.Args = append(exec.Args, argTimeout, o.TokenOptions.Timeout.String())
+		}
+		if o.isSet(flagUseAzureRMEnvVars) && o.TokenOptions.UseAzureRMTerraformEnv {
+			exec.Args = append(exec.Args, argUseAzureRMEnvVars)
 		}
 
 		authInfo.Exec = exec
