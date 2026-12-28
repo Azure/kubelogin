@@ -54,7 +54,7 @@ func openSafeLockDir(path string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	uid := uint32(os.Geteuid())
+	uid := int64(os.Geteuid())
 	if cleaned := filepath.Clean(path); cleaned != "/" {
 		for _, part := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
 			var stat unix.Stat_t
@@ -63,7 +63,7 @@ func openSafeLockDir(path string) (int, error) {
 				return -1, err
 			}
 			if stat.Mode&unix.S_IFMT != unix.S_IFDIR ||
-				(stat.Mode&0022 != 0 && (stat.Mode&01000 == 0 || (stat.Uid != 0 && stat.Uid != uid))) {
+				(stat.Mode&0022 != 0 && (stat.Mode&01000 == 0 || (stat.Uid != 0 && int64(stat.Uid) != uid))) {
 				unix.Close(fd)
 				return -1, unix.EACCES
 			}
@@ -80,7 +80,7 @@ func openSafeLockDir(path string) (int, error) {
 		unix.Close(fd)
 		return -1, err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uid || stat.Mode&0022 != 0 {
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || int64(stat.Uid) != uid || stat.Mode&0022 != 0 {
 		unix.Close(fd)
 		return -1, unix.EACCES
 	}
@@ -113,7 +113,7 @@ func acquireProcessLock(path string) func() {
 		unix.Close(fd)
 		return noLock
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0077 != 0 {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || int64(stat.Uid) != int64(os.Geteuid()) || stat.Mode&0077 != 0 {
 		klog.V(5).Infof("unsafe lock file %s", path)
 		unix.Close(fd)
 		return noLock
