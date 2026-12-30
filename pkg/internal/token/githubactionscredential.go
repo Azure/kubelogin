@@ -7,13 +7,23 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/AzureAD/microsoft-authentication-library-for-go/apps/confidential"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const (
+	githubActionsRequestTimeout  = 30 * time.Second
+	githubActionsMaxResponseSize = 1 << 20
 )
 
 type githubTokenResponse struct {
@@ -74,8 +84,12 @@ func (c *GithubActionsCredential) NeedAuthenticate() bool {
 	return false
 }
 
-//nolint:gosec // ACTIONS_ID_TOKEN_REQUEST_URL is provided by GitHub Actions runtime.
 func getGitHubToken(ctx context.Context) (string, error) {
+	return getGitHubTokenWithTransport(ctx, nil)
+}
+
+//nolint:gosec // The runtime-provided URL is validated before sending the request.
+func getGitHubTokenWithTransport(ctx context.Context, transport http.RoundTripper) (string, error) {
 	reqToken := os.Getenv(actionsIDTokenRequestToken)
 	reqURL := os.Getenv(actionsIDTokenRequestURL)
 
@@ -83,17 +97,14 @@ func getGitHubToken(ctx context.Context) (string, error) {
 		return "", errors.New("ACTIONS_ID_TOKEN_REQUEST_TOKEN or ACTIONS_ID_TOKEN_REQUEST_URL is not set")
 	}
 
-	u, err := url.Parse(reqURL)
+	u, err := githubActionsTokenRequestURL(reqURL)
 	if err != nil {
-		return "", fmt.Errorf("unable to parse ACTIONS_ID_TOKEN_REQUEST_URL: %w", err)
+		return "", err
 	}
-	q := u.Query()
-	q.Set("audience", azureADAudience)
-	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
-		return "", err
+		return "", githubActionsRequestError(err)
 	}
 
 	// reference:
@@ -102,28 +113,34 @@ func getGitHubToken(ctx context.Context) (string, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json; api-version=2.0")
 
-	client := http.Client{}
+	client := http.Client{
+		Transport: transport,
+		Timeout:   githubActionsRequestTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", githubActionsRequestError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var body string
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			body = err.Error()
-		} else {
-			body = string(b)
-		}
+		return "", fmt.Errorf("github actions ID token request failed with status code: %d", resp.StatusCode)
+	}
 
-		return "", fmt.Errorf("github actions ID token request failed with status code: %d, response body: %s", resp.StatusCode, body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, githubActionsMaxResponseSize+1))
+	if err != nil {
+		return "", githubActionsRequestError(err)
+	}
+	if len(body) > githubActionsMaxResponseSize {
+		return "", errors.New("github actions ID token response is too large")
 	}
 
 	var tokenResp githubTokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
-		return "", err
+	if err := json.Unmarshal(body, &tokenResp); err != nil {
+		return "", errors.New("unable to decode github actions ID token response")
 	}
 
 	if tokenResp.Value == "" {
@@ -131,4 +148,56 @@ func getGitHubToken(ctx context.Context) (string, error) {
 	}
 
 	return tokenResp.Value, nil
+}
+
+func githubActionsTokenRequestURL(rawURL string) (*url.URL, error) {
+	invalidURL := errors.New("ACTIONS_ID_TOKEN_REQUEST_URL must be an absolute HTTPS URL with a valid host and no userinfo or fragment")
+	u, err := url.ParseRequestURI(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Contains(rawURL, "#") {
+		return nil, invalidURL
+	}
+
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is6() {
+			return nil, invalidURL
+		}
+	} else {
+		host = strings.TrimSuffix(host, ".")
+		if len(host) > 253 {
+			return nil, invalidURL
+		}
+		for _, label := range strings.Split(strings.ToLower(host), ".") {
+			if len(validation.IsDNS1123Label(label)) != 0 {
+				return nil, invalidURL
+			}
+		}
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return nil, invalidURL
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, invalidURL
+		}
+	}
+
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, invalidURL
+	}
+	q.Set("audience", azureADAudience)
+	u.RawQuery = q.Encode()
+	return u, nil
+}
+
+func githubActionsRequestError(err error) error {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("github actions ID token request failed: %w", cause)
+		}
+	}
+	return errors.New("github actions ID token request failed")
 }
