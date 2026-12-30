@@ -279,6 +279,8 @@ func Convert(o Options, pathOptions *clientcmd.PathOptions) error {
 			},
 			APIVersion:  execAPIVersion,
 			InstallHint: execInstallHint,
+			// a nil slice is written as "env: null", which some clients reject
+			Env: []api.ExecEnvVar{},
 		}
 
 		// Preserve any existing install hint
