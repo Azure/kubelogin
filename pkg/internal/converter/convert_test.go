@@ -1606,6 +1606,58 @@ func TestConvert(t *testing.T) {
 			},
 			command: execName,
 		},
+		{
+			name: "with exec format kubeconfig using --flag=value for optional args, convert from devicecode to interactive",
+			execArgItems: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment + "=" + envName,
+				argLoginMethod + "=" + token.DeviceCodeLogin,
+			},
+			overrideFlags: map[string]string{
+				flagLoginMethod: token.InteractiveLogin,
+			},
+			expectedArgs: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment, envName,
+				argLoginMethod, token.InteractiveLogin,
+			},
+			command: execName,
+		},
+		{
+			name: "with exec format kubeconfig using --flag=value for all args, convert from devicecode to spn",
+			execArgItems: []string{
+				getTokenCommand,
+				argServerID + "=" + serverID,
+				argClientID + "=" + clientID,
+				argTenantID + "=" + tenantID,
+				argEnvironment + "=" + envName,
+				argIsLegacy + "=true",
+				argIsPoPTokenEnabled + "=true",
+				argPoPTokenClaims + "=u=testhost",
+				argLoginMethod + "=" + token.DeviceCodeLogin,
+			},
+			overrideFlags: map[string]string{
+				flagLoginMethod: token.ServicePrincipalLogin,
+			},
+			expectedArgs: []string{
+				getTokenCommand,
+				argServerID, serverID,
+				argClientID, clientID,
+				argTenantID, tenantID,
+				argEnvironment, envName,
+				argIsLegacy,
+				argIsPoPTokenEnabled,
+				argPoPTokenClaims, "u=testhost",
+				argLoginMethod, token.ServicePrincipalLogin,
+			},
+			command: execName,
+		},
 	}
 	rootTmpDir, err := os.MkdirTemp("", "kubelogin-test")
 	if err != nil {
@@ -2251,5 +2303,59 @@ func TestConvertWritesEmptyEnvAsList(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "env: []") {
 		t.Fatalf("expected an empty env list, got:\n%s", got)
+	}
+}
+
+func TestGetExecArg(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		arg      string
+		expected string
+	}{
+		{name: "separate value", args: []string{"--environment", "foo"}, arg: argEnvironment, expected: "foo"},
+		{name: "equals value", args: []string{"--environment=foo"}, arg: argEnvironment, expected: "foo"},
+		{name: "value contains equals", args: []string{"--pop-claims=u=host"}, arg: argPoPTokenClaims, expected: "u=host"},
+		{name: "empty value", args: []string{"--environment=", "foo"}, arg: argEnvironment, expected: ""},
+		{name: "flag without value", args: []string{"--environment"}, arg: argEnvironment, expected: ""},
+		{name: "longer flag with the same prefix", args: []string{"--client-certificate-password=foo"}, arg: argClientCert, expected: ""},
+		{name: "last one wins, separate after equals", args: []string{"--environment=foo", "--environment", "bar"}, arg: argEnvironment, expected: "bar"},
+		{name: "last one wins, equals after separate", args: []string{"--environment", "foo", "--environment=bar"}, arg: argEnvironment, expected: "bar"},
+		{name: "not present", args: []string{"--server-id=foo"}, arg: argEnvironment, expected: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			authInfo := &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Args: tc.args}}
+			if got := getExecArg(authInfo, tc.arg); got != tc.expected {
+				t.Errorf("expected %q, got %q", tc.expected, got)
+			}
+		})
+	}
+}
+
+func TestGetExecBoolArg(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		expected bool
+	}{
+		{name: "no value", args: []string{"--legacy"}, expected: true},
+		{name: "true", args: []string{"--legacy=true"}, expected: true},
+		{name: "1", args: []string{"--legacy=1"}, expected: true},
+		{name: "false", args: []string{"--legacy=false"}, expected: false},
+		{name: "0", args: []string{"--legacy=0"}, expected: false},
+		{name: "invalid value", args: []string{"--legacy=foo"}, expected: false},
+		{name: "a separate false is not the value of the flag", args: []string{"--legacy", "false"}, expected: true},
+		{name: "last one wins, false", args: []string{"--legacy", "--legacy=false"}, expected: false},
+		{name: "last one wins, true", args: []string{"--legacy=false", "--legacy"}, expected: true},
+		{name: "not present", args: []string{"--pop-enabled=true"}, expected: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			authInfo := &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Args: tc.args}}
+			if got := getExecBoolArg(authInfo, argIsLegacy); got != tc.expected {
+				t.Errorf("expected %t, got %t", tc.expected, got)
+			}
+		})
 	}
 }

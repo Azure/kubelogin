@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -574,7 +575,8 @@ func rejectSourceOutFile(outFile string, sources []string) error {
 	return nil
 }
 
-// get the item in Exec.Args[] right after someArg
+// getExecArg returns the value of someArg in Exec.Args[], written either as "--flag value" or "--flag=value".
+// Like get-token, it uses the last one if the flag is repeated.
 func getExecArg(authInfoPtr *api.AuthInfo, someArg string) (resultStr string) {
 	if someArg == "" {
 		return
@@ -585,17 +587,21 @@ func getExecArg(authInfoPtr *api.AuthInfo, someArg string) (resultStr string) {
 	if len(authInfoPtr.Exec.Args) < 1 {
 		return
 	}
-	for i := range authInfoPtr.Exec.Args {
-		if authInfoPtr.Exec.Args[i] == someArg {
+	for i, arg := range authInfoPtr.Exec.Args {
+		if arg == someArg {
 			if len(authInfoPtr.Exec.Args) > i+1 {
-				return authInfoPtr.Exec.Args[i+1]
+				resultStr = authInfoPtr.Exec.Args[i+1]
 			}
+		} else if val, ok := strings.CutPrefix(arg, someArg+"="); ok {
+			resultStr = val
 		}
 	}
 	return
 }
 
-func getExecBoolArg(authInfoPtr *api.AuthInfo, someArg string) bool {
+// getExecBoolArg returns the value of the boolean someArg in Exec.Args[], written either as "--flag" or "--flag=value".
+// Like get-token, it uses the last one if the flag is repeated.
+func getExecBoolArg(authInfoPtr *api.AuthInfo, someArg string) (result bool) {
 	if someArg == "" {
 		return false
 	}
@@ -605,12 +611,15 @@ func getExecBoolArg(authInfoPtr *api.AuthInfo, someArg string) bool {
 	if len(authInfoPtr.Exec.Args) < 1 {
 		return false
 	}
-	for i := range authInfoPtr.Exec.Args {
-		if authInfoPtr.Exec.Args[i] == someArg {
-			return true
+	for _, arg := range authInfoPtr.Exec.Args {
+		if arg == someArg {
+			result = true
+		} else if val, ok := strings.CutPrefix(arg, someArg+"="); ok {
+			// get-token rejects a value that is not a boolean, so treat it as not set
+			result, _ = strconv.ParseBool(val)
 		}
 	}
-	return false
+	return result
 }
 
 // If enabling PoP token support, users must provide both "--pop-enabled" and "--pop-claims" flags together.
